@@ -1,4 +1,4 @@
-import os
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -145,7 +145,7 @@ async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), 
     await rest_request(
         "PATCH", "michael_conversations", token,
         params={"id": f"eq.{conversation_id}", "user_id": f"eq.{user_id}"},
-        json={"updated_at": "now()"},
+        json={"updated_at": datetime.now(timezone.utc).isoformat()},
     )
     return {"reply": reply, "conversation_id": conversation_id, "model": settings.openai_model}
 
@@ -156,4 +156,29 @@ async def list_conversations(user: dict[str, Any] = Depends(require_user), autho
     return await rest_request(
         "GET", "michael_conversations", token,
         params={"user_id": f"eq.{user['id']}", "select": "id,title,created_at,updated_at", "order": "updated_at.desc", "limit": "50"},
+    )
+
+
+@app.get("/v1/conversations/{conversation_id}/messages")
+async def get_conversation_messages(
+    conversation_id: UUID,
+    user: dict[str, Any] = Depends(require_user),
+    authorization: str = Header(),
+):
+    token = authorization.split(" ", 1)[1].strip()
+    owned = await rest_request(
+        "GET", "michael_conversations", token,
+        params={"id": f"eq.{conversation_id}", "user_id": f"eq.{user['id']}", "select": "id", "limit": "1"},
+    )
+    if not owned:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return await rest_request(
+        "GET", "michael_messages", token,
+        params={
+            "conversation_id": f"eq.{conversation_id}",
+            "user_id": f"eq.{user['id']}",
+            "select": "id,role,content,created_at",
+            "order": "created_at.asc",
+            "limit": "100",
+        },
     )
