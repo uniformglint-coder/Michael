@@ -110,7 +110,10 @@ async def run() -> None:
                     pass
                 continue
             try:
-                result = await handle_job(job["kind"], dict(job["payload"] or {}))
+                payload = job["payload"] or {}
+                if isinstance(payload, str):
+                    payload = json.loads(payload)
+                result = await handle_job(job["kind"], payload)
                 await finish_job(pool, job["id"], result)
                 log.info("job completed id=%s kind=%s", job["id"], job["kind"])
             except Exception as exc:
