@@ -29,6 +29,17 @@ async def handle_job(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
 async def claim_job(pool: asyncpg.Pool):
     async with pool.acquire() as conn:
         async with conn.transaction():
+            await conn.execute(
+                """
+                update public.michael_jobs
+                set status = case when attempts >= max_attempts then 'dead' else 'queued' end,
+                    available_at = now(),
+                    locked_at = null,
+                    updated_at = now(),
+                    last_error = coalesce(last_error, 'Worker lease expired')
+                where status = 'running' and locked_at < now() - interval '10 minutes'
+                """
+            )
             return await conn.fetchrow(
                 """
                 with candidate as (
