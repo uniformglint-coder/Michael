@@ -251,6 +251,18 @@ async def enqueue_job(
     authorization: str = Header(),
 ):
     token = authorization.split(" ", 1)[1].strip()
+    if body.idempotency_key:
+        existing = await rest_request(
+            "GET", "michael_jobs", token,
+            params={
+                "user_id": f"eq.{user['id']}",
+                "idempotency_key": f"eq.{body.idempotency_key}",
+                "select": "id,status",
+                "limit": "1",
+            },
+        )
+        if existing:
+            return {"id": existing[0]["id"], "status": existing[0]["status"], "deduplicated": True}
     rows = await rest_request(
         "POST", "michael_jobs", token,
         json={
@@ -260,4 +272,4 @@ async def enqueue_job(
             "idempotency_key": body.idempotency_key,
         },
     )
-    return {"id": rows[0]["id"], "status": rows[0]["status"]}
+    return {"id": rows[0]["id"], "status": rows[0]["status"], "deduplicated": False}
