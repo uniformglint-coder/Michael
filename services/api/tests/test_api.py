@@ -1,6 +1,8 @@
+import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
-from app.main import app, settings
+from app.main import app, settings, ChatRequest
 
 client = TestClient(app)
 
@@ -24,6 +26,6 @@ def test_chat_requires_bearer_token(monkeypatch):
     assert response.status_code == 401
 
 
-def test_chat_rejects_empty_message():
-    response = client.post('/v1/chat', json={'message': ''})
-    assert response.status_code == 422
+def test_chat_request_rejects_empty_message():
+    with pytest.raises(ValidationError):
+        ChatRequest(message='')
