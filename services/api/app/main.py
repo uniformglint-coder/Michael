@@ -218,6 +218,8 @@ async def save_memory(
     authorization: str = Header(),
 ):
     token = authorization.split(" ", 1)[1].strip()
+    if not settings.openai_api_key:
+        raise HTTPException(status_code=503, detail="The AI provider is not configured on the API service.")
     client = AsyncOpenAI(api_key=settings.openai_api_key)
     embedded = await client.embeddings.create(model=settings.openai_embedding_model, input=body.content)
     vector = embedded.data[0].embedding
