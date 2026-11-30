@@ -1,0 +1,13 @@
+{
+  "name": "michael-assistant",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @michael/web",
+    "build": "npm run build --workspace @michael/web",
+    "lint": "npm run lint --workspace @michael/web"
+  }
+}

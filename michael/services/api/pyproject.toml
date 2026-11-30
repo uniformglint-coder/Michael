@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "michael-api"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi==0.115.12",
+  "uvicorn[standard]==0.34.0",
+  "httpx==0.28.1",
+  "pydantic-settings==2.8.1",
+  "supabase==2.15.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
