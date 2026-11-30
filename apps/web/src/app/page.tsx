@@ -99,7 +99,18 @@ export default function Home() {
     if (!session?.access_token) return;
     setConversationId(item.id);
     setMessages([]);
-    setError("Conversation history loading is being added; send a message to continue this thread.");
+    setError("");
+    try {
+      const base = process.env.NEXT_PUBLIC_MICHAEL_API_URL || "http://localhost:8000";
+      const response = await fetch(base + "/v1/conversations/" + item.id + "/messages", {
+        headers: { Authorization: "Bearer " + session.access_token }
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not load conversation.");
+      setMessages(data.map((row: Message) => ({ role: row.role, content: row.content })));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load conversation.");
+    }
   }
 
   function newConversation() {
