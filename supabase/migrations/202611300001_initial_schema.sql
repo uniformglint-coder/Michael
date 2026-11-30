@@ -49,3 +49,43 @@ using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id)
 grant select, insert, update, delete on public.michael_conversations to authenticated;
 grant select, insert, update, delete on public.michael_messages to authenticated;
 grant select, insert, update, delete on public.michael_memories to authenticated;
+
+create table if not exists public.michael_jobs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  kind text not null,
+  payload jsonb not null default '{}'::jsonb,
+  result jsonb not null default '{}'::jsonb,
+  status text not null default 'queued' check (status in ('queued','running','succeeded','failed','dead')),
+  attempts integer not null default 0,
+  max_attempts integer not null default 5,
+  available_at timestamptz not null default now(),
+  locked_at timestamptz,
+  last_error text,
+  idempotency_key text unique,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists michael_jobs_ready_idx on public.michael_jobs(status, available_at) where status = 'queued';
+alter table public.michael_jobs enable row level security;
+drop policy if exists michael_jobs_owner_read on public.michael_jobs;
+create policy michael_jobs_owner_read on public.michael_jobs for select to authenticated using ((select auth.uid()) = user_id);
+drop policy if exists michael_jobs_owner_insert on public.michael_jobs;
+create policy michael_jobs_owner_insert on public.michael_jobs for insert to authenticated with check ((select auth.uid()) = user_id);
+grant select, insert on public.michael_jobs to authenticated;
+
+create or replace function public.michael_match_memories(
+  query_embedding extensions.vector(1536),
+  match_count integer default 5
+)
+returns table (id uuid, content text, metadata jsonb, similarity double precision)
+language sql stable security invoker set search_path = ''
+as $$
+  select m.id, m.content, m.metadata,
+         1 - (m.embedding operator(extensions.<=>) query_embedding) as similarity
+  from public.michael_memories m
+  where m.user_id = (select auth.uid()) and m.embedding is not null
+  order by m.embedding operator(extensions.<=>) query_embedding
+  limit greatest(1, least(match_count, 10));
+$$;
+grant execute on function public.michael_match_memories(extensions.vector, integer) to authenticated;
