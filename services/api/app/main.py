@@ -1,33 +1,159 @@
-from fastapi import FastAPI, HTTPException
+import os
+from typing import Any
+from uuid import UUID
+
+import httpx
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from openai import AsyncOpenAI
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    supabase_url: str = ""
+    supabase_anon_key: str = ""
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
     api_cors_origins: str = "http://localhost:3000"
 
+
 settings = Settings()
-app = FastAPI(title="MICHAEL API", version="0.1.0")
-app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.api_cors_origins.split(",")], allow_credentials=True, allow_methods=["GET","POST"], allow_headers=["*"])
+app = FastAPI(title="MICHAEL API", version="0.2.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.api_cors_origins.split(",") if origin.strip()],
+    allow_credentials=True,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
+    conversation_id: UUID | None = None
+
+
+async def require_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    if not settings.supabase_url or not settings.supabase_anon_key:
+        raise HTTPException(status_code=503, detail="Supabase authentication is not configured.")
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="A valid sign-in session is required.")
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="A valid sign-in session is required.")
+    async with httpx.AsyncClient(timeout=10) as client:
+        response = await client.get(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/user",
+            headers={"apikey": settings.supabase_anon_key, "Authorization": f"Bearer {token}"},
+        )
+    if response.status_code != 200:
+        raise HTTPException(status_code=401, detail="Your session is invalid or expired.")
+    return response.json()
+
+
+def supabase_headers(user_token: str) -> dict[str, str]:
+    return {
+        "apikey": settings.supabase_anon_key,
+        "Authorization": f"Bearer {user_token}",
+        "Content-Type": "application/json",
+        "Prefer": "return=representation",
+    }
+
+
+async def rest_request(method: str, table: str, user_token: str, **kwargs: Any) -> Any:
+    url = f"{settings.supabase_url.rstrip('/')}/rest/v1/{table}"
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.request(method, url, headers=supabase_headers(user_token), **kwargs)
+    if response.status_code >= 400:
+        # Do not leak database details or SQL errors to clients.
+        raise HTTPException(status_code=502, detail=f"Database operation failed ({response.status_code}).")
+    if not response.content:
+        return None
+    return response.json()
+
 
 @app.get("/health")
 async def health():
-    return {"status":"ok","service":"michael-api","version":"0.1.0"}
+    return {"status": "ok", "service": "michael-api", "version": "0.2.0"}
+
 
 @app.post("/v1/chat")
-async def chat(body: ChatRequest):
+async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), authorization: str = Header()):
     if not settings.openai_api_key:
-        raise HTTPException(status_code=503, detail="AI provider is not configured. Set OPENAI_API_KEY on the API service.")
+        raise HTTPException(status_code=503, detail="The AI provider is not configured on the API service.")
+    token = authorization.split(" ", 1)[1].strip()
+    user_id = user["id"]
+
+    if body.conversation_id:
+        rows = await rest_request(
+            "GET", "michael_conversations", token,
+            params={"id": f"eq.{body.conversation_id}", "user_id": f"eq.{user_id}", "select": "id", "limit": "1"},
+        )
+        if not rows:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        conversation_id = str(body.conversation_id)
+    else:
+        created = await rest_request(
+            "POST", "michael_conversations", token,
+            json={"user_id": user_id, "title": body.message[:72]},
+        )
+        conversation_id = created[0]["id"]
+
+    history = await rest_request(
+        "GET", "michael_messages", token,
+        params={
+            "conversation_id": f"eq.{conversation_id}",
+            "user_id": f"eq.{user_id}",
+            "select": "role,content",
+            "order": "created_at.desc",
+            "limit": "20",
+        },
+    )
+    history = list(reversed(history or []))
+    await rest_request(
+        "POST", "michael_messages", token,
+        json={"conversation_id": conversation_id, "user_id": user_id, "role": "user", "content": body.message},
+    )
+
     try:
         client = AsyncOpenAI(api_key=settings.openai_api_key)
-        result = await client.chat.completions.create(model=settings.openai_model, messages=[{"role":"system","content":"You are MICHAEL, a capable, clear, thoughtful personal AI assistant. Be honest about limitations and never claim actions you did not perform."},{"role":"user","content":body.message}])
-        return {"reply":result.choices[0].message.content or "", "model":settings.openai_model}
+        result = await client.chat.completions.create(
+            model=settings.openai_model,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are MICHAEL, a capable, clear, thoughtful personal AI assistant. "
+                        "Be practical, explain uncertainty, and never claim to have performed "
+                        "an action unless a connected tool actually confirms it."
+                    ),
+                },
+                *[{"role": item["role"], "content": item["content"]} for item in history],
+                {"role": "user", "content": body.message},
+            ],
+        )
+        reply = result.choices[0].message.content or ""
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Model provider request failed: {type(exc).__name__}") from exc
+
+    await rest_request(
+        "POST", "michael_messages", token,
+        json={"conversation_id": conversation_id, "user_id": user_id, "role": "assistant", "content": reply},
+    )
+    await rest_request(
+        "PATCH", "michael_conversations", token,
+        params={"id": f"eq.{conversation_id}", "user_id": f"eq.{user_id}"},
+        json={"updated_at": "now()"},
+    )
+    return {"reply": reply, "conversation_id": conversation_id, "model": settings.openai_model}
+
+
+@app.get("/v1/conversations")
+async def list_conversations(user: dict[str, Any] = Depends(require_user), authorization: str = Header()):
+    token = authorization.split(" ", 1)[1].strip()
+    return await rest_request(
+        "GET", "michael_conversations", token,
+        params={"user_id": f"eq.{user['id']}", "select": "id,title,created_at,updated_at", "order": "updated_at.desc", "limit": "50"},
+    )
