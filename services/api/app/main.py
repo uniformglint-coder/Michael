@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
+    openai_embedding_model: str = "text-embedding-3-small"
     api_cors_origins: str = "http://localhost:3000"
 
 
@@ -119,6 +120,20 @@ async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), 
 
     try:
         client = AsyncOpenAI(api_key=settings.openai_api_key)
+        embedding_result = await client.embeddings.create(
+            model=settings.openai_embedding_model,
+            input=body.message,
+        )
+        embedding = embedding_result.data[0].embedding
+        memories = await rest_request(
+            "POST", "rpc/michael_match_memories", token,
+            json={"query_embedding": "[" + ",".join(str(value) for value in embedding) + "]", "match_count": 5},
+        )
+        memory_context = ""
+        if memories:
+            memory_context = "Relevant saved memories (use only when relevant):\n" + "\n".join(
+                "- " + item["content"] for item in memories
+            )
         result = await client.chat.completions.create(
             model=settings.openai_model,
             messages=[
@@ -130,6 +145,7 @@ async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), 
                         "an action unless a connected tool actually confirms it."
                     ),
                 },
+                *([{"role": "system", "content": memory_context}] if memory_context else []),
                 *[{"role": item["role"], "content": item["content"]} for item in history],
                 {"role": "user", "content": body.message},
             ],
@@ -182,3 +198,64 @@ async def get_conversation_messages(
             "limit": "100",
         },
     )
+
+
+class MemoryRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=4000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class JobRequest(BaseModel):
+    kind: str = Field(min_length=1, max_length=80)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str | None = Field(default=None, max_length=200)
+
+
+@app.post("/v1/memories")
+async def save_memory(
+    body: MemoryRequest,
+    user: dict[str, Any] = Depends(require_user),
+    authorization: str = Header(),
+):
+    token = authorization.split(" ", 1)[1].strip()
+    client = AsyncOpenAI(api_key=settings.openai_api_key)
+    embedded = await client.embeddings.create(model=settings.openai_embedding_model, input=body.content)
+    vector = embedded.data[0].embedding
+    rows = await rest_request(
+        "POST", "michael_memories", token,
+        json={
+            "user_id": user["id"],
+            "content": body.content,
+            "metadata": body.metadata,
+            "embedding": "[" + ",".join(str(value) for value in vector) + "]",
+        },
+    )
+    return {"id": rows[0]["id"], "content": rows[0]["content"], "created_at": rows[0]["created_at"]}
+
+
+@app.get("/v1/memories")
+async def list_memories(user: dict[str, Any] = Depends(require_user), authorization: str = Header()):
+    token = authorization.split(" ", 1)[1].strip()
+    return await rest_request(
+        "GET", "michael_memories", token,
+        params={"user_id": f"eq.{user['id']}", "select": "id,content,metadata,created_at", "order": "created_at.desc", "limit": "50"},
+    )
+
+
+@app.post("/v1/jobs")
+async def enqueue_job(
+    body: JobRequest,
+    user: dict[str, Any] = Depends(require_user),
+    authorization: str = Header(),
+):
+    token = authorization.split(" ", 1)[1].strip()
+    rows = await rest_request(
+        "POST", "michael_jobs", token,
+        json={
+            "user_id": user["id"],
+            "kind": body.kind,
+            "payload": body.payload,
+            "idempotency_key": body.idempotency_key,
+        },
+    )
+    return {"id": rows[0]["id"], "status": rows[0]["status"]}
