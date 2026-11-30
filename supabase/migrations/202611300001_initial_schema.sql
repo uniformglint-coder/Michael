@@ -62,7 +62,7 @@ create table if not exists public.michael_jobs (
   available_at timestamptz not null default now(),
   locked_at timestamptz,
   last_error text,
-  idempotency_key text unique,
+  idempotency_key text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -89,3 +89,5 @@ as $$
   limit greatest(1, least(match_count, 10));
 $$;
 grant execute on function public.michael_match_memories(extensions.vector, integer) to authenticated;
+
+create unique index if not exists michael_jobs_user_idempotency_key_uidx on public.michael_jobs(user_id, idempotency_key) where idempotency_key is not null;
