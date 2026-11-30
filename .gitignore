@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.next/
+.turbo/
+dist/
+build/
+coverage/
+.env
+.env.*
+!.env.example
+.vercel/
+.DS_Store
+*.log
