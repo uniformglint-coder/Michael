@@ -19,7 +19,7 @@ function getApiBase() {
   if (parsed.protocol !== "https:" || parsed.hostname === "localhost") {
     throw new Error("NEXT_PUBLIC_MICHAEL_API_URL must point to the deployed API using HTTPS, not localhost.");
   }
-  return configured.replace(/\\/+$/, "");
+  return parsed.toString().replace(/\/$/, "");
 }
 
 export default function Home() {
