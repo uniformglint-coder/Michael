@@ -17,7 +17,7 @@ python -m michael_brain.train --data ./data --output ./artifacts/michael.pt --st
 Start inference after a checkpoint exists:
 
 ~~~bash
-MICHAEL_MODEL_PATH=./artifacts/michael.pt uvicorn michael_brain.server:app --host 0.0.0.0 --port 8100
+MICHAEL_MODEL_PATH=./artifacts/michael.pt MICHAEL_BRAIN_TOKEN=<same-private-token-as-api> uvicorn michael_brain.server:app --host 0.0.0.0 --port 8100
 ~~~
 
 The checkpoint is a private model artifact and must not be committed to the public repository. Use a persistent volume or private object storage for deployment.
