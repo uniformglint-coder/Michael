@@ -1,9 +1,10 @@
 import os
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import torch
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from .config import ModelConfig
@@ -11,6 +12,7 @@ from .model import MichaelTransformer
 from .tokenizer import ByteTokenizer
 
 MODEL_PATH = Path(os.getenv("MICHAEL_MODEL_PATH", "artifacts/michael.pt"))
+INTERNAL_TOKEN = os.getenv("MICHAEL_BRAIN_TOKEN", "")
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 model: MichaelTransformer | None = None
 tokenizer = ByteTokenizer()
@@ -51,7 +53,11 @@ async def health():
 
 
 @app.post("/v1/generate")
-async def generate(body: GenerateRequest):
+async def generate(body: GenerateRequest, x_michael_brain_token: str | None = Header(default=None)):
+    if not INTERNAL_TOKEN:
+        raise HTTPException(status_code=503, detail="MICHAEL Brain internal authentication is not configured.")
+    if not x_michael_brain_token or not secrets.compare_digest(x_michael_brain_token, INTERNAL_TOKEN):
+        raise HTTPException(status_code=401, detail="Invalid internal service credential.")
     if model is None:
         raise HTTPException(status_code=503, detail="MICHAEL has no trained checkpoint loaded yet.")
     prompt = "\n".join(f"<|{item.role}|>\n{item.content}" for item in body.messages) + "\n<|assistant|>\n"

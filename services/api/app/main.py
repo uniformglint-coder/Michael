@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     michael_brain_url: str = ""
     michael_brain_timeout: float = 120.0
+    michael_brain_token: str = ""
     api_cors_origins: str = "https://michael-seven-nu.vercel.app,http://localhost:3000"
 
 
@@ -80,8 +81,8 @@ async def health():
 
 @app.post("/v1/chat")
 async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), authorization: str = Header()):
-    if not settings.michael_brain_url:
-        raise HTTPException(status_code=503, detail="MICHAEL Brain is not connected to the API service.")
+    if not settings.michael_brain_url or not settings.michael_brain_token:
+        raise HTTPException(status_code=503, detail="MICHAEL Brain URL and internal authentication token must be configured.")
 
     token = authorization.split(" ", 1)[1].strip()
     user_id = user["id"]
@@ -140,6 +141,7 @@ async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), 
             brain_response = await client.post(
                 f"{settings.michael_brain_url.rstrip('/')}/v1/generate",
                 json={"messages": messages, "max_new_tokens": 256},
+                headers={"X-Michael-Brain-Token": settings.michael_brain_token},
             )
         if brain_response.status_code == 503:
             raise HTTPException(status_code=503, detail="MICHAEL's own model is not trained or loaded yet.")
