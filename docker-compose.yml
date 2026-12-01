@@ -1,11 +1,26 @@
 services:
+  brain:
+    build:
+      context: ./services/brain
+    env_file: .env
+    environment:
+      MICHAEL_MODEL_PATH: /models/michael.pt
+    volumes:
+      - ./services/brain/artifacts:/models:ro
+    ports:
+      - "127.0.0.1:8100:8100"
+    restart: unless-stopped
   api:
     build:
       context: ./services/api
     env_file: .env
+    environment:
+      MICHAEL_BRAIN_URL: http://brain:8100
     ports:
-      - '8000:8000'
+      - "8000:8000"
     restart: unless-stopped
+    depends_on:
+      - brain
   worker:
     build:
       context: ./services/worker

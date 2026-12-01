@@ -15,3 +15,10 @@ coverage/
 .vercel/
 .DS_Store
 *.log
+
+# Private MICHAEL training data and model checkpoints
+services/brain/data/
+services/brain/artifacts/
+*.pt
+*.pth
+*.safetensors
