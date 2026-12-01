@@ -114,7 +114,7 @@ export default function Home() {
     setMessages([]);
     setError("");
     try {
-      const base = process.env.NEXT_PUBLIC_MICHAEL_API_URL || "http://localhost:8000";
+      const base = getApiBase();
       const response = await fetch(base + "/v1/conversations/" + item.id + "/messages", {
         headers: { Authorization: "Bearer " + session.access_token }
       });
