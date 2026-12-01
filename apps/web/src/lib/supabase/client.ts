@@ -1,27 +1,49 @@
 import { createBrowserClient } from "@supabase/ssr";
 
-export function createClient() {
+export type SupabaseConfigIssue =
+  | "missing_url"
+  | "missing_key"
+  | "invalid_url"
+  | "client_init_failed"
+  | null;
+
+export function getSupabaseConfigIssue(): SupabaseConfigIssue {
   const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const key = (
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    ""
+  ).trim();
 
-  if (!rawUrl || !key) return null;
+  if (!rawUrl) return "missing_url";
+  if (!key) return "missing_key";
 
-  // Client components are prerendered on the server during production builds.
-  // Validate public configuration so a missing or malformed environment
-  // variable cannot crash static generation of the home page.
-  let url: URL;
   try {
-    url = new URL(rawUrl);
+    const url = new URL(rawUrl);
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || !url.hostname) {
+      return "invalid_url";
+    }
   } catch {
-    return null;
+    return "invalid_url";
   }
 
-  if ((url.protocol !== "https:" && url.protocol !== "http:") || !url.hostname) return null;
+  return null;
+}
+
+export function createClient() {
+  const issue = getSupabaseConfigIssue();
+  if (issue) return null;
+
+  const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!.trim();
+  const key = (
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+  ).trim();
 
   try {
-    return createBrowserClient(url.toString(), key);
+    return createBrowserClient(new URL(rawUrl).toString(), key);
   } catch {
-    // Keep the app renderable when Supabase configuration is invalid.
+    // Keep the app renderable and let the UI report a safe diagnostic.
     return null;
   }
 }
