@@ -2,13 +2,14 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { createClient } from "@/lib/supabase/client";
+import { createClient, getSupabaseConfigIssue } from "@/lib/supabase/client";
 
 type Message = { role: "user" | "assistant"; content: string };
 type Conversation = { id: string; title: string; updated_at: string };
 
 export default function Home() {
   const supabase = useMemo(() => createClient(), []);
+  const supabaseConfigIssue = useMemo(() => getSupabaseConfigIssue(), []);
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [email, setEmail] = useState("");
@@ -127,7 +128,12 @@ export default function Home() {
       <span className="eyebrow">PERSONAL INTELLIGENCE</span>
       <h1>MICHAEL</h1>
       <p>Sign in to your private workspace.</p>
-      {!supabase && <div className="error">Supabase is not configured. Add the public Supabase URL and publishable key to the web environment.</div>}
+      {!supabase && <div className="error" role="alert">
+        {supabaseConfigIssue === "missing_url" && "Supabase URL is missing from this deployment. Add NEXT_PUBLIC_SUPABASE_URL to this Vercel project's Preview environment, then redeploy."}
+        {supabaseConfigIssue === "missing_key" && "Supabase publishable key is missing from this deployment. Add NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY to this Vercel project's Preview environment, then redeploy."}
+        {supabaseConfigIssue === "invalid_url" && "NEXT_PUBLIC_SUPABASE_URL is present but is not a valid http(s) URL. Check the value in Vercel and redeploy."}
+        {!supabaseConfigIssue && "Supabase configuration is present, but the browser client could not initialize. Check the deployment build output and confirm the key belongs to this Supabase project."}
+      </div>}
       <label>Email</label>
       <input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" />
       <label>Password</label>
