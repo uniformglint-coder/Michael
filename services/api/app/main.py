@@ -5,7 +5,6 @@ from uuid import UUID
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -14,9 +13,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     supabase_url: str = ""
     supabase_anon_key: str = ""
-    openai_api_key: str = ""
-    openai_model: str = "gpt-4o-mini"
-    openai_embedding_model: str = "text-embedding-3-small"
+    michael_brain_url: str = ""
+    michael_brain_timeout: float = 120.0
     api_cors_origins: str = "https://michael-seven-nu.vercel.app,http://localhost:3000"
 
 
@@ -82,77 +80,49 @@ async def health():
 
 @app.post("/v1/chat")
 async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), authorization: str = Header()):
-    if not settings.openai_api_key:
-        raise HTTPException(status_code=503, detail="The AI provider is not configured on the API service.")
-    token = authorization.split(" ", 1)[1].strip()
-    user_id = user["id"]
+    if not settings.michael_brain_url:
+        raise HTTPException(status_code=503, detail="MICHAEL Brain is not connected to the API service.")
 
-    if body.conversation_id:
-        rows = await rest_request(
-            "GET", "michael_conversations", token,
-            params={"id": f"eq.{body.conversation_id}", "user_id": f"eq.{user_id}", "select": "id", "limit": "1"},
-        )
-        if not rows:
-            raise HTTPException(status_code=404, detail="Conversation not found.")
-        conversation_id = str(body.conversation_id)
-    else:
-        created = await rest_request(
-            "POST", "michael_conversations", token,
-            json={"user_id": user_id, "title": body.message[:72]},
-        )
-        conversation_id = created[0]["id"]
-
-    history = await rest_request(
-        "GET", "michael_messages", token,
-        params={
-            "conversation_id": f"eq.{conversation_id}",
-            "user_id": f"eq.{user_id}",
-            "select": "role,content",
-            "order": "created_at.desc",
-            "limit": "20",
-        },
+    memories = await rest_request(
+        "GET", "michael_memories", token,
+        params={"user_id": f"eq.{user_id}", "select": "content", "order": "created_at.desc", "limit": "10"},
     )
-    history = list(reversed(history or []))
-    await rest_request(
-        "POST", "michael_messages", token,
-        json={"conversation_id": conversation_id, "user_id": user_id, "role": "user", "content": body.message},
-    )
+    messages = [{
+        "role": "system",
+        "content": (
+            "You are MICHAEL, an independently developed AI. Be clear, practical, and honest "
+            "about uncertainty. Never claim to have performed an action unless a connected "
+            "tool confirms it."
+        ),
+    }]
+    if memories:
+        messages.append({
+            "role": "system",
+            "content": "User's saved memories, only use when relevant:\\n" + "\\n".join(
+                "- " + item["content"] for item in memories
+            ),
+        })
+    messages.extend({"role": item["role"], "content": item["content"]} for item in history)
+    messages.append({"role": "user", "content": body.message})
 
     try:
-        client = AsyncOpenAI(api_key=settings.openai_api_key)
-        embedding_result = await client.embeddings.create(
-            model=settings.openai_embedding_model,
-            input=body.message,
-        )
-        embedding = embedding_result.data[0].embedding
-        memories = await rest_request(
-            "POST", "rpc/michael_match_memories", token,
-            json={"query_embedding": "[" + ",".join(str(value) for value in embedding) + "]", "match_count": 5},
-        )
-        memory_context = ""
-        if memories:
-            memory_context = "Relevant saved memories (use only when relevant):\n" + "\n".join(
-                "- " + item["content"] for item in memories
+        async with httpx.AsyncClient(timeout=settings.michael_brain_timeout) as client:
+            brain_response = await client.post(
+                f"{settings.michael_brain_url.rstrip('/')}/v1/generate",
+                json={"messages": messages, "max_new_tokens": 256},
             )
-        result = await client.chat.completions.create(
-            model=settings.openai_model,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are MICHAEL, a capable, clear, thoughtful personal AI assistant. "
-                        "Be practical, explain uncertainty, and never claim to have performed "
-                        "an action unless a connected tool actually confirms it."
-                    ),
-                },
-                *([{"role": "system", "content": memory_context}] if memory_context else []),
-                *[{"role": item["role"], "content": item["content"]} for item in history],
-                {"role": "user", "content": body.message},
-            ],
-        )
-        reply = result.choices[0].message.content or ""
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Model provider request failed: {type(exc).__name__}") from exc
+        if brain_response.status_code == 503:
+            raise HTTPException(status_code=503, detail="MICHAEL's own model is not trained or loaded yet.")
+        brain_response.raise_for_status()
+        brain_result = brain_response.json()
+        reply = brain_result.get("reply", "").strip()
+        model_name = brain_result.get("model", "michael-transformer")
+        if not reply:
+            raise HTTPException(status_code=502, detail="MICHAEL's model returned an empty response.")
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="MICHAEL Brain is currently unavailable.") from exc
 
     await rest_request(
         "POST", "michael_messages", token,
@@ -163,7 +133,7 @@ async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), 
         params={"id": f"eq.{conversation_id}", "user_id": f"eq.{user_id}"},
         json={"updated_at": datetime.now(timezone.utc).isoformat()},
     )
-    return {"reply": reply, "conversation_id": conversation_id, "model": settings.openai_model}
+    return {"reply": reply, "conversation_id": conversation_id, "model": model_name}
 
 
 @app.get("/v1/conversations")
@@ -218,18 +188,12 @@ async def save_memory(
     authorization: str = Header(),
 ):
     token = authorization.split(" ", 1)[1].strip()
-    if not settings.openai_api_key:
-        raise HTTPException(status_code=503, detail="The AI provider is not configured on the API service.")
-    client = AsyncOpenAI(api_key=settings.openai_api_key)
-    embedded = await client.embeddings.create(model=settings.openai_embedding_model, input=body.content)
-    vector = embedded.data[0].embedding
     rows = await rest_request(
         "POST", "michael_memories", token,
         json={
             "user_id": user["id"],
             "content": body.content,
             "metadata": body.metadata,
-            "embedding": "[" + ",".join(str(value) for value in vector) + "]",
         },
     )
     return {"id": rows[0]["id"], "content": rows[0]["content"], "created_at": rows[0]["created_at"]}

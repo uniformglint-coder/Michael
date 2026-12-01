@@ -1,57 +1,54 @@
 # MICHAEL
 
-MICHAEL is a personal AI assistant platform for private conversations, persistent memory, voice, research, coding, file understanding, and tool-driven workflows.
+MICHAEL is an independently developed AI project. Its long-term objective is to own its model architecture, training process, model weights, inference runtime, memory, and tools. It is not designed as a wrapper around a commercial AI API.
 
-This repository is public. Never commit credentials, user data, production exports, private keys, or environment files.
+This repository is public. Never commit credentials, private datasets, user data, model checkpoints, or environment files.
 
 ## Architecture
 
-- **Web:** Next.js 15 + React 19, intended for Vercel.
-- **API:** FastAPI, independently deployable as a Python service.
-- **Worker:** separate Python process using PostgreSQL row locks and retry/backoff.
-- **Auth and database:** Supabase Auth + PostgreSQL.
-- **Vector retrieval:** pgvector with 1536-dimensional text-embedding-3-small embeddings.
-- **Edge:** Cloudflare DNS/WAF/CDN; R2 can be added for files.
+- **Web:** Next.js + React, deployed on Vercel.
+- **Application API:** FastAPI for authentication, conversations, memory records, and orchestration.
+- **MICHAEL Brain:** a separate Python/PyTorch decoder-only Transformer with its own tokenizer, training loop, checkpoint format, and inference API.
+- **Training:** offline GPU training from properly licensed and curated text corpora.
+- **Database:** Supabase Auth + PostgreSQL + pgvector.
+- **Worker:** separate Python process for background jobs.
+- **Edge:** Cloudflare for DNS, WAF, and CDN.
+
+The application API calls only the private MICHAEL Brain service for generation. No third-party model API is part of the chat path.
 
 ## Repository layout
 
-- apps/web — authenticated Next.js workspace and chat UI.
-- services/api — FastAPI, Supabase JWT validation, chat persistence, memory retrieval, and job enqueue.
-- services/worker — independent PostgreSQL-backed background worker.
-- supabase/migrations — database schema and RLS policies.
+- apps/web — authenticated Next.js interface.
+- services/api — FastAPI application and Supabase integration.
+- services/brain — MICHAEL's model architecture, byte tokenizer, training loop, and inference server.
+- services/worker — independent background worker.
+- supabase/migrations — database schema and row-level security.
+
+## Model status
+
+The first MICHAEL Brain implementation is a small, randomly initialized 4-layer Transformer baseline. It is a research and engineering starting point, not a capable assistant yet. The model must be trained and evaluated before it can produce useful responses. Building a competitive foundation model requires substantial licensed data, GPU compute, evaluation, and iterative training.
+
+Read services/brain/README.md for the training and inference workflow. Trained checkpoint files must be stored privately and must never be committed to this public repository.
 
 ## Local development
 
-Requirements: Node.js 20+, Python 3.12+, npm.
+1. Copy .env.example to .env and configure Supabase.
+2. Install web dependencies from the repository root with npm install.
+3. Run the web app with npm run dev:web.
+4. Install services/api/requirements.txt and run the API with uvicorn app.main:app --reload --port 8000 from services/api.
+5. Install services/brain/requirements.txt and follow services/brain/README.md to train a checkpoint and start the brain service on port 8100.
+6. Set MICHAEL_BRAIN_URL for the API to the private brain service URL.
+7. Run the worker separately with its server-side database credentials.
 
-1. Copy .env.example to .env.
-2. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY for the web client.
-3. Set SUPABASE_URL, SUPABASE_ANON_KEY, OPENAI_API_KEY, and OPENAI_MODEL for the API.
-4. Install web dependencies from the root with npm install; start with npm run dev:web.
-5. In services/api, install requirements.txt and run uvicorn app.main:app --reload --port 8000.
-6. The worker requires DATABASE_URL with a server-side PostgreSQL credential. Run it from services/worker after installing its requirements.
+The API returns an explicit unavailable response if MICHAEL Brain is not configured or has no trained checkpoint. It does not silently fall back to an outside model.
 
-## Implemented
+## Security
 
-- Supabase email/password sign-in and account creation.
-- API-side Supabase Auth token validation.
-- Per-user conversation and message persistence.
-- Conversation list and history retrieval.
-- OpenAI chat completions with configurable model.
-- Per-user memory storage and pgvector similarity retrieval.
-- Background job enqueue endpoint and independent worker with atomic SKIP LOCKED claims, bounded retries, exponential backoff, and dead-letter status.
-- RLS on MICHAEL-owned tables.
+- Never expose Supabase service-role keys, database credentials, model checkpoints, or training data to browser code.
+- Keep the Brain service private; only the API should be able to call generation.
+- Use licensed or otherwise authorized training data and maintain dataset provenance.
+- Add rate limits, abuse monitoring, audit logging, and production safety evaluation before public launch.
 
-## Security notes
+## Current state
 
-- Never expose Supabase service-role/secret keys, database credentials, or model keys through NEXT_PUBLIC variables.
-- MICHAEL user tables enforce row ownership with RLS. The worker connects with a server-side PostgreSQL credential and must never be exposed to the browser.
-- API CORS must list only trusted frontend origins in production.
-- Configure Supabase Auth email confirmation and password policies before public launch.
-- Add rate limits, abuse monitoring, audit logging, and provider spend limits before inviting public users.
-
-## Deployment status
-
-The repository is connected and code is committed. Supabase database tables and RLS policies have been applied and verified. Vercel project creation was attempted but the connected Vercel account returned HTTP 403 (permission denied), so no deployment was created. Cloudflare DNS and production routing have not been changed.
-
-This is a functional development foundation, not a finished public service. Voice, file ingestion, broader tool execution, operational dashboards, automated tests, and production hardening remain in progress.
+Supabase schema and user-isolated RLS were previously applied. The web build has succeeded in a user-provided Vercel build log. The independent model runtime and API integration are now under development; no trained MICHAEL checkpoint or GPU deployment is claimed to exist.
