@@ -57,7 +57,15 @@ export default function Home() {
     setAuthMessage("");
     try {
       if (authMode === "signup") {
-        const { error } = await supabase.auth.signUp({ email, password });
+        const { error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            // Send confirmation links back to the exact deployment where signup began.
+            // This avoids Supabase falling back to its default localhost Site URL.
+            emailRedirectTo: new URL("/", window.location.origin).toString(),
+          },
+        });
         if (error) throw error;
         setAuthMessage("Account request submitted. If email confirmation is enabled, check your inbox before signing in.");
         setAuthMode("signin");
