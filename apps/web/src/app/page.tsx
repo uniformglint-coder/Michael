@@ -103,7 +103,7 @@ export default function Home() {
     setMessages(next);
     setBusy(true);
     try {
-      const base = process.env.NEXT_PUBLIC_MICHAEL_API_URL || "http://localhost:8000";
+      const base = "";
       const response = await fetch(base + "/v1/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
