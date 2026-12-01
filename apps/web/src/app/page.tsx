@@ -7,6 +7,21 @@ import { createClient, getSupabaseConfigIssue } from "@/lib/supabase/client";
 type Message = { role: "user" | "assistant"; content: string };
 type Conversation = { id: string; title: string; updated_at: string };
 
+function getApiBase() {
+  const configured = process.env.NEXT_PUBLIC_MICHAEL_API_URL?.trim();
+  if (!configured) {
+    throw new Error("MICHAEL API is not deployed or NEXT_PUBLIC_MICHAEL_API_URL is missing in Vercel. Deploy services/api and set this variable to its public HTTPS URL.");
+  }
+  let parsed: URL;
+  try { parsed = new URL(configured); } catch {
+    throw new Error("NEXT_PUBLIC_MICHAEL_API_URL must be a valid public HTTPS URL.");
+  }
+  if (parsed.protocol !== "https:" || parsed.hostname === "localhost") {
+    throw new Error("NEXT_PUBLIC_MICHAEL_API_URL must point to the deployed API using HTTPS, not localhost.");
+  }
+  return configured.replace(/\\/+$/, "");
+}
+
 export default function Home() {
   const supabase = useMemo(() => createClient(), []);
   const supabaseConfigIssue = useMemo(() => getSupabaseConfigIssue(), []);
@@ -39,7 +54,7 @@ export default function Home() {
   }, [supabase]);
 
   async function refreshConversations(accessToken: string) {
-    const base = process.env.NEXT_PUBLIC_MICHAEL_API_URL || "http://localhost:8000";
+    const base = getApiBase();
     try {
       const response = await fetch(base + "/v1/conversations", { headers: { Authorization: "Bearer " + accessToken } });
       if (response.ok) setConversations(await response.json());
