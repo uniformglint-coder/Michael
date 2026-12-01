@@ -83,10 +83,40 @@ async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), 
     if not settings.michael_brain_url:
         raise HTTPException(status_code=503, detail="MICHAEL Brain is not connected to the API service.")
 
+    token = authorization.split(" ", 1)[1].strip()
+    user_id = user["id"]
+
+    if body.conversation_id:
+        owned = await rest_request(
+            "GET", "michael_conversations", token,
+            params={"id": f"eq.{body.conversation_id}", "user_id": f"eq.{user_id}", "select": "id", "limit": "1"},
+        )
+        if not owned:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        conversation_id = str(body.conversation_id)
+    else:
+        created = await rest_request(
+            "POST", "michael_conversations", token,
+            json={"user_id": user_id, "title": body.message[:72]},
+        )
+        conversation_id = created[0]["id"]
+
+    history = await rest_request(
+        "GET", "michael_messages", token,
+        params={
+            "conversation_id": f"eq.{conversation_id}",
+            "user_id": f"eq.{user_id}",
+            "select": "role,content",
+            "order": "created_at.desc",
+            "limit": "20",
+        },
+    )
+    history = list(reversed(history or []))
     memories = await rest_request(
         "GET", "michael_memories", token,
         params={"user_id": f"eq.{user_id}", "select": "content", "order": "created_at.desc", "limit": "10"},
     )
+
     messages = [{
         "role": "system",
         "content": (
@@ -98,7 +128,7 @@ async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), 
     if memories:
         messages.append({
             "role": "system",
-            "content": "User's saved memories, only use when relevant:\\n" + "\\n".join(
+            "content": "User's saved memories, only use when relevant:\n" + "\n".join(
                 "- " + item["content"] for item in memories
             ),
         })
@@ -124,6 +154,10 @@ async def chat(body: ChatRequest, user: dict[str, Any] = Depends(require_user), 
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=503, detail="MICHAEL Brain is currently unavailable.") from exc
 
+    await rest_request(
+        "POST", "michael_messages", token,
+        json={"conversation_id": conversation_id, "user_id": user_id, "role": "user", "content": body.message},
+    )
     await rest_request(
         "POST", "michael_messages", token,
         json={"conversation_id": conversation_id, "user_id": user_id, "role": "assistant", "content": reply},
